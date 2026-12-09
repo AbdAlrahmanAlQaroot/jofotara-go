@@ -34,6 +34,11 @@ func (i Invoice) Validate() error {
 	default:
 		add("Sector must be income, general or special")
 	}
+	switch i.Scope {
+	case "", ScopeLocal, ScopeExport, ScopeDevelopmentZone, ScopeTransit, ScopeForeignTrade, ScopeFreeZone:
+	default:
+		add("Scope must be local, export, development zone, transit, foreign trade or free zone")
+	}
 	switch i.Payment {
 	case PaymentCash, PaymentCredit:
 	default:
@@ -53,6 +58,12 @@ func (i Invoice) Validate() error {
 	}
 	if strings.TrimSpace(i.Seller.IncomeSourceSequence) == "" {
 		add("Seller.IncomeSourceSequence is required")
+	}
+	if i.Buyer != nil {
+		validateBuyer(*i.Buyer, add)
+	}
+	if i.Scope == ScopeDevelopmentZone && (i.Buyer == nil || (i.Buyer.TaxNumber == "" && i.Buyer.IDScheme != "TN")) {
+		add("development zone invoices require the buyer tax number")
 	}
 	if len(i.Lines) == 0 {
 		add("at least one line is required")
@@ -86,6 +97,12 @@ func (i Invoice) Validate() error {
 		if i.Sector == SectorIncome && l.TaxCategory == TaxStandard && l.TaxRate != 0 {
 			add("line %d: income sector invoices carry no tax", pos)
 		}
+		if l.SpecialTax < 0 || (l.SpecialTax != 0 && i.Sector != SectorSpecial) {
+			add("line %d: SpecialTax is only allowed on special sector invoices and must not be negative", pos)
+		}
+		if i.Sector != SectorIncome && i.Scope != "" && i.Scope != ScopeLocal && l.TaxCategory != TaxZeroRated {
+			add("line %d: non-local invoices require TaxCategory O at 0 percent", pos)
+		}
 	}
 	if i.Kind == KindCreditNote {
 		if i.Original == nil {
@@ -110,27 +127,63 @@ func (i Invoice) Validate() error {
 	if i.Declared != nil && len(i.Lines) > 0 {
 		want := i.Totals()
 		d := *i.Declared
-		if d.LineExtension != want.LineExtension {
-			add("LineExtension %s does not equal the sum of line amounts %s", d.LineExtension, want.LineExtension)
-		}
 		if d.Discount != want.Discount {
 			add("Discount %s does not equal the sum of line discounts %s", d.Discount, want.Discount)
 		}
 		if d.TaxExclusive != want.TaxExclusive {
-			add("TaxExclusive %s does not equal %s", d.TaxExclusive, want.TaxExclusive)
+			add("TaxExclusive %s does not equal the sum of quantity times unit price %s", d.TaxExclusive, want.TaxExclusive)
 		}
 		if d.Tax != want.Tax {
 			add("Tax %s does not equal the sum of line taxes %s", d.Tax, want.Tax)
 		}
-		if d.TaxInclusive != d.TaxExclusive+d.Tax {
-			add("TaxInclusive %s does not equal TaxExclusive plus Tax", d.TaxInclusive)
+		if d.TaxInclusive != want.TaxInclusive {
+			add("TaxInclusive %s does not equal the sum of line rounding amounts %s", d.TaxInclusive, want.TaxInclusive)
 		}
-		if d.Payable != d.TaxInclusive {
-			add("Payable %s does not equal TaxInclusive %s", d.Payable, d.TaxInclusive)
+		if d.Payable != want.Payable {
+			add("Payable %s does not equal the sum of line rounding amounts %s", d.Payable, want.Payable)
 		}
 	}
 	if len(p) > 0 {
 		return &ValidationError{Problems: p}
 	}
 	return nil
+}
+
+var cityCodes = map[string]bool{
+	"JO-BA": true, "JO-MN": true, "JO-MD": true, "JO-MA": true, "JO-KA": true, "JO-JA": true,
+	"JO-IR": true, "JO-AZ": true, "JO-AT": true, "JO-AQ": true, "JO-AM": true, "JO-AJ": true,
+}
+
+func isDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
+func validateBuyer(b Party, add func(string, ...any)) {
+	if (b.IDScheme == "") != (b.IDNumber == "") {
+		add("Buyer.IDScheme and Buyer.IDNumber must be set together")
+	}
+	if b.IDScheme != "" {
+		switch b.IDScheme {
+		case "NIN", "PN", "TN":
+		default:
+			add("Buyer.IDScheme must be NIN, PN or TN")
+		}
+		if !isDigits(b.IDNumber) {
+			add("Buyer.IDNumber must be digits only")
+		}
+	}
+	if b.PostalCode != "" && (len(b.PostalCode) > 5 || !isDigits(b.PostalCode)) {
+		add("Buyer.PostalCode must be at most 5 digits")
+	}
+	if b.CityCode != "" && !cityCodes[b.CityCode] {
+		add("Buyer.CityCode must be a governorate code such as JO-AM")
+	}
+	if b.Phone != "" && (len(b.Phone) < 9 || len(b.Phone) > 14 || !isDigits(b.Phone)) {
+		add("Buyer.Phone must be 9 to 14 digits")
+	}
 }

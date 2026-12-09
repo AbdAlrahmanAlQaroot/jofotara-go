@@ -23,20 +23,24 @@ type Mock struct {
 	mu   sync.Mutex
 	docs map[string]stored
 	ids  map[string]bool
+	byID map[string]stored
 	seq  int
 }
 
 type stored struct {
 	ID       string
+	UUID     string
 	Total    float64
 	Returned float64
+	QR       string
+	Number   string
 }
 
 func New(opts Options) *Mock {
 	if opts.Path == "" {
 		opts.Path = "/core/invoices/"
 	}
-	return &Mock{opts: opts, docs: map[string]stored{}, ids: map[string]bool{}}
+	return &Mock{opts: opts, docs: map[string]stored{}, ids: map[string]bool{}, byID: map[string]stored{}}
 }
 
 func NewServer(opts Options) (*httptest.Server, *Mock) {
@@ -45,8 +49,8 @@ func NewServer(opts Options) (*httptest.Server, *Mock) {
 }
 
 type message struct {
-	Type     string `json:"EINV_TYPE"`
-	Status   string `json:"EINV_STATUS"`
+	Type     string `json:"type"`
+	Status   string `json:"status"`
 	Code     string `json:"EINV_CODE"`
 	Message  string `json:"EINV_MESSAGE"`
 	Category string `json:"EINV_CATEGORY"`
@@ -60,11 +64,12 @@ type results struct {
 }
 
 type reply struct {
-	Status    string  `json:"EINV_STATUS"`
 	Results   results `json:"EINV_RESULTS"`
-	QR        string  `json:"EINV_QR,omitempty"`
-	Number    string  `json:"EINV_NUM,omitempty"`
-	InvoiceID string  `json:"EINV_INV_UUID,omitempty"`
+	Status    string  `json:"EINV_STATUS"`
+	Signed    *string `json:"EINV_SINGED_INVOICE"`
+	QR        *string `json:"EINV_QR"`
+	Number    *string `json:"EINV_NUM"`
+	InvoiceID *string `json:"EINV_INV_UUID"`
 }
 
 type doc struct {
@@ -106,19 +111,30 @@ type doc struct {
 			} `xml:"PartyIdentification"`
 		} `xml:"Party"`
 	} `xml:"SellerSupplierParty"`
+	Allowance struct {
+		Amount string `xml:"Amount"`
+	} `xml:"AllowanceCharge"`
 	Tax struct {
 		Amount string `xml:"TaxAmount"`
 	} `xml:"TaxTotal"`
 	Monetary struct {
-		LineExtension string `xml:"LineExtensionAmount"`
-		TaxExclusive  string `xml:"TaxExclusiveAmount"`
-		TaxInclusive  string `xml:"TaxInclusiveAmount"`
-		Payable       string `xml:"PayableAmount"`
+		TaxExclusive   string `xml:"TaxExclusiveAmount"`
+		TaxInclusive   string `xml:"TaxInclusiveAmount"`
+		AllowanceTotal string `xml:"AllowanceTotalAmount"`
+		Payable        string `xml:"PayableAmount"`
 	} `xml:"LegalMonetaryTotal"`
 	Lines []struct {
 		ID            string `xml:"ID"`
 		Qty           string `xml:"InvoicedQuantity"`
 		LineExtension string `xml:"LineExtensionAmount"`
+		Tax           struct {
+			Amount   string `xml:"TaxAmount"`
+			Rounding string `xml:"RoundingAmount"`
+		} `xml:"TaxTotal"`
+		Price struct {
+			Amount   string `xml:"PriceAmount"`
+			Discount string `xml:"AllowanceCharge>Amount"`
+		} `xml:"Price"`
 	} `xml:"InvoiceLine"`
 }
 
@@ -154,13 +170,21 @@ func (m *Mock) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errs := check(d); len(errs) > 0 {
-		write(w, http.StatusBadRequest, reply{Status: "ERROR", Results: results{Status: "ERROR", Errors: errs}})
+		write(w, http.StatusBadRequest, reply{Status: "NOT_SUBMITTED", Results: results{Status: "ERROR", Errors: errs}})
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.ids[d.UUID] || m.ids["id:"+d.ID] {
-		write(w, http.StatusBadRequest, fail("DUP-001", "invoice UUID or ID already submitted"))
+	if prev, ok := m.byID[d.ID]; ok {
+		if prev.UUID != d.UUID {
+			write(w, http.StatusBadRequest, fail("DUP-001", "invoice ID already submitted with a different UUID"))
+			return
+		}
+		write(w, http.StatusOK, accepted("ALREADY_SUBMITTED", prev.QR, prev.Number, prev.UUID))
+		return
+	}
+	if m.ids[d.UUID] {
+		write(w, http.StatusBadRequest, fail("DUP-002", "invoice UUID already submitted with a different ID"))
 		return
 	}
 	total := parseAmount(d.Monetary.Payable)
@@ -180,20 +204,26 @@ func (m *Mock) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		orig.Returned += total
 		m.docs[d.Billing.Ref.UUID] = orig
-	} else {
+	}
+	m.seq++
+	qr := base64.StdEncoding.EncodeToString([]byte("JOFOTARA-GO MOCK|NOT A TAX DOCUMENT|" + d.UUID))
+	num := strconv.Itoa(m.seq)
+	if d.TypeCode.Value != "381" {
 		m.docs[d.UUID] = stored{ID: d.ID, Total: total}
 	}
 	m.ids[d.UUID] = true
-	m.ids["id:"+d.ID] = true
-	m.seq++
-	qr := base64.StdEncoding.EncodeToString([]byte("JOFOTARA-GO MOCK|NOT A TAX DOCUMENT|" + d.UUID))
-	write(w, http.StatusOK, reply{
-		Status:    "SUBMITTED",
-		Results:   results{Status: "PASS", Info: []message{{Type: "INFO", Status: "PASS", Code: "XSD_VALID", Message: "Complied with UBL 2.1 standards in line with ISTD requirements", Category: "XSD validation"}}},
-		QR:        qr,
-		Number:    strconv.Itoa(m.seq),
-		InvoiceID: d.UUID,
-	})
+	m.byID[d.ID] = stored{ID: d.ID, UUID: d.UUID, QR: qr, Number: num}
+	write(w, http.StatusOK, accepted("SUBMITTED", qr, num, d.UUID))
+}
+
+func accepted(status, qr, num, uuid string) reply {
+	return reply{
+		Status:    status,
+		Results:   results{Status: "PASS", Info: []message{{Type: "INFO", Status: "PASS", Code: "XSD_VALID", Message: "Complied with UBL 2.1 standards", Category: "XSD validation"}}},
+		QR:        &qr,
+		Number:    &num,
+		InvoiceID: &uuid,
+	}
 }
 
 func check(d doc) []message {
@@ -222,19 +252,36 @@ func check(d doc) []message {
 	req(len(d.Lines) > 0, "LINE-001", "at least one InvoiceLine is required")
 	req(d.Monetary.Payable != "", "TOT-001", "PayableAmount is required")
 	if len(d.Lines) > 0 && d.Monetary.Payable != "" {
-		var sum int64
-		for _, l := range d.Lines {
-			sum += milli(l.LineExtension)
+		var gross, disc, rounding, tax int64
+		for n, l := range d.Lines {
+			g := mulMilli(l.Qty, l.Price.Amount)
+			gross += g
+			disc += milli(l.Price.Discount)
+			req(milli(l.LineExtension) == g-milli(l.Price.Discount), "TOT-006", "LineExtensionAmount of line "+strconv.Itoa(n+1)+" must equal quantity times unit price minus discount")
+			if l.Tax.Rounding != "" {
+				rounding += milli(l.Tax.Rounding)
+				tax += milli(l.Tax.Amount)
+			} else {
+				rounding += milli(l.LineExtension)
+			}
 		}
-		req(milli(d.Monetary.LineExtension) == sum, "TOT-002", "LineExtensionAmount must equal the sum of line amounts")
-		req(milli(d.Monetary.TaxExclusive) == sum, "TOT-003", "TaxExclusiveAmount must equal the sum of line amounts")
-		req(milli(d.Monetary.TaxInclusive) == milli(d.Monetary.TaxExclusive)+milli(d.Tax.Amount), "TOT-004", "TaxInclusiveAmount must equal TaxExclusiveAmount plus tax")
-		req(milli(d.Monetary.Payable) == milli(d.Monetary.TaxInclusive), "TOT-005", "PayableAmount must equal TaxInclusiveAmount")
+		req(milli(d.Monetary.TaxExclusive) == gross, "TOT-002", "TaxExclusiveAmount must equal the sum of quantity times unit price")
+		req(milli(d.Monetary.AllowanceTotal) == disc, "TOT-003", "AllowanceTotalAmount must equal the sum of line discounts")
+		req(milli(d.Allowance.Amount) == disc, "TOT-007", "document AllowanceCharge amount must equal the sum of line discounts")
+		req(milli(d.Monetary.TaxInclusive) == rounding, "TOT-004", "TaxInclusiveAmount must equal the sum of line rounding amounts")
+		req(milli(d.Monetary.Payable) == rounding, "TOT-005", "PayableAmount must equal the sum of line rounding amounts")
+		if d.Tax.Amount != "" {
+			req(milli(d.Tax.Amount) == tax, "TOT-008", "TaxAmount must equal the sum of line tax amounts")
+		}
 	}
 	if d.TypeCode.Value == "381" {
 		req(d.Billing.Ref.ID != "" && d.Billing.Ref.UUID != "", "REF-000", "credit note requires a BillingReference with ID and UUID")
 	}
 	return out
+}
+
+func mulMilli(a, b string) int64 {
+	return int64(math.Round(float64(milli(a)) * float64(milli(b)) / 1000))
 }
 
 func milli(s string) int64 {
@@ -247,7 +294,7 @@ func parseAmount(s string) float64 {
 }
 
 func fail(code, msg string) reply {
-	return reply{Status: "ERROR", Results: results{Status: "ERROR", Errors: []message{{Type: "ERROR", Status: "ERROR", Code: code, Message: msg, Category: "Validation"}}}}
+	return reply{Status: "NOT_SUBMITTED", Results: results{Status: "ERROR", Errors: []message{{Type: "ERROR", Status: "ERROR", Code: code, Message: msg, Category: "Validation"}}}}
 }
 
 func write(w http.ResponseWriter, status int, v reply) {

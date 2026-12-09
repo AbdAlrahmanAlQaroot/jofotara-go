@@ -98,12 +98,12 @@ func (i Invoice) Build() ([]byte, error) {
 	w.close("cac:AdditionalDocumentReference")
 
 	w.open("cac:AccountingSupplierParty")
-	i.writeParty(w, i.Seller, true)
+	i.writeSeller(w)
 	w.close("cac:AccountingSupplierParty")
 
 	w.open("cac:AccountingCustomerParty")
 	if i.Buyer != nil {
-		i.writeParty(w, *i.Buyer, false)
+		i.writeBuyer(w, *i.Buyer)
 	} else {
 		w.open("cac:Party")
 		w.close("cac:Party")
@@ -120,23 +120,32 @@ func (i Invoice) Build() ([]byte, error) {
 
 	if i.Kind == KindCreditNote {
 		w.open("cac:PaymentMeans")
-		w.leaf("cbc:PaymentMeansCode", "10")
+		w.leaf("cbc:PaymentMeansCode", "10", "listID", "UN/ECE 4461")
 		w.leaf("cbc:InstructionNote", i.Reason)
 		w.close("cac:PaymentMeans")
 	}
 
-	w.open("cac:TaxTotal")
-	w.leaf("cbc:TaxAmount", tot.Tax.String(), "currencyID", cur)
-	w.close("cac:TaxTotal")
+	w.open("cac:AllowanceCharge")
+	w.leaf("cbc:ChargeIndicator", "false")
+	w.leaf("cbc:AllowanceChargeReason", "discount")
+	w.leaf("cbc:Amount", tot.Discount.String(), "currencyID", cur)
+	w.close("cac:AllowanceCharge")
+
+	taxed := i.Sector != SectorIncome
+	if taxed {
+		w.open("cac:TaxTotal")
+		w.leaf("cbc:TaxAmount", tot.Tax.String(), "currencyID", cur)
+		w.close("cac:TaxTotal")
+	}
 
 	w.open("cac:LegalMonetaryTotal")
-	w.leaf("cbc:LineExtensionAmount", tot.LineExtension.String(), "currencyID", cur)
 	w.leaf("cbc:TaxExclusiveAmount", tot.TaxExclusive.String(), "currencyID", cur)
 	w.leaf("cbc:TaxInclusiveAmount", tot.TaxInclusive.String(), "currencyID", cur)
 	w.leaf("cbc:AllowanceTotalAmount", tot.Discount.String(), "currencyID", cur)
 	w.leaf("cbc:PayableAmount", tot.Payable.String(), "currencyID", cur)
 	w.close("cac:LegalMonetaryTotal")
 
+	special := i.Sector == SectorSpecial
 	for n, l := range i.Lines {
 		lt := l.Totals()
 		unit := l.UnitCode
@@ -147,33 +156,48 @@ func (i Invoice) Build() ([]byte, error) {
 		w.leaf("cbc:ID", strconv.Itoa(n+1))
 		w.leaf("cbc:InvoicedQuantity", l.Quantity.String(), "unitCode", unit)
 		w.leaf("cbc:LineExtensionAmount", lt.Net.String(), "currencyID", cur)
-		w.open("cac:TaxTotal")
-		w.leaf("cbc:TaxAmount", lt.Tax.String(), "currencyID", cur)
-		w.leaf("cbc:RoundingAmount", (lt.Net + lt.Tax).String(), "currencyID", cur)
-		w.open("cac:TaxSubtotal")
-		w.leaf("cbc:TaxableAmount", lt.Net.String(), "currencyID", cur)
-		w.leaf("cbc:TaxAmount", lt.Tax.String(), "currencyID", cur)
-		w.open("cac:TaxCategory")
-		w.leaf("cbc:ID", string(l.TaxCategory))
-		w.leaf("cbc:Percent", strconv.FormatInt(effectiveRate(l), 10))
-		w.open("cac:TaxScheme")
-		w.leaf("cbc:ID", "VAT")
-		w.close("cac:TaxScheme")
-		w.close("cac:TaxCategory")
-		w.close("cac:TaxSubtotal")
-		w.close("cac:TaxTotal")
+		if taxed {
+			withBase := i.Kind == KindCreditNote || special
+			w.open("cac:TaxTotal")
+			w.leaf("cbc:TaxAmount", lt.Tax.String(), "currencyID", cur)
+			w.leaf("cbc:RoundingAmount", lt.Rounding.String(), "currencyID", cur)
+			if special {
+				w.open("cac:TaxSubtotal")
+				w.leaf("cbc:TaxableAmount", lt.Net.String(), "currencyID", cur)
+				w.leaf("cbc:TaxAmount", lt.Special.String(), "currencyID", cur)
+				w.open("cac:TaxCategory")
+				w.leaf("cbc:ID", "S", "schemeAgencyID", "6", "schemeID", "UN/ECE 5305")
+				w.open("cac:TaxScheme")
+				w.leaf("cbc:ID", "OTH", "schemeAgencyID", "6", "schemeID", "UN/ECE 5153")
+				w.close("cac:TaxScheme")
+				w.close("cac:TaxCategory")
+				w.close("cac:TaxSubtotal")
+			}
+			w.open("cac:TaxSubtotal")
+			if withBase {
+				w.leaf("cbc:TaxableAmount", lt.Net.String(), "currencyID", cur)
+			}
+			w.leaf("cbc:TaxAmount", lt.Tax.String(), "currencyID", cur)
+			w.open("cac:TaxCategory")
+			w.leaf("cbc:ID", string(l.TaxCategory), "schemeAgencyID", "6", "schemeID", "UN/ECE 5305")
+			w.leaf("cbc:Percent", strconv.FormatInt(effectiveRate(l), 10))
+			w.open("cac:TaxScheme")
+			w.leaf("cbc:ID", "VAT", "schemeAgencyID", "6", "schemeID", "UN/ECE 5153")
+			w.close("cac:TaxScheme")
+			w.close("cac:TaxCategory")
+			w.close("cac:TaxSubtotal")
+			w.close("cac:TaxTotal")
+		}
 		w.open("cac:Item")
 		w.leaf("cbc:Name", l.Name)
 		w.close("cac:Item")
 		w.open("cac:Price")
 		w.leaf("cbc:PriceAmount", l.UnitPrice.String(), "currencyID", cur)
-		if l.Discount > 0 {
-			w.open("cac:AllowanceCharge")
-			w.leaf("cbc:ChargeIndicator", "false")
-			w.leaf("cbc:AllowanceChargeReason", "DISCOUNT")
-			w.leaf("cbc:Amount", l.Discount.String(), "currencyID", cur)
-			w.close("cac:AllowanceCharge")
-		}
+		w.open("cac:AllowanceCharge")
+		w.leaf("cbc:ChargeIndicator", "false")
+		w.leaf("cbc:AllowanceChargeReason", "DISCOUNT")
+		w.leaf("cbc:Amount", l.Discount.String(), "currencyID", cur)
+		w.close("cac:AllowanceCharge")
 		w.close("cac:Price")
 		w.close("cac:InvoiceLine")
 	}
@@ -188,30 +212,61 @@ func effectiveRate(l Line) int64 {
 	return 0
 }
 
-func (i Invoice) writeParty(w *writer, p Party, seller bool) {
+func (i Invoice) writeSeller(w *writer) {
+	p := i.Seller
 	w.open("cac:Party")
-	if p.PostalCode != "" {
-		w.open("cac:PostalAddress")
-		w.leaf("cbc:PostalZone", p.PostalCode)
-		w.close("cac:PostalAddress")
-	}
-	if p.TaxNumber != "" {
-		w.open("cac:PartyTaxScheme")
-		w.leaf("cbc:CompanyID", p.TaxNumber)
-		w.open("cac:TaxScheme")
-		w.leaf("cbc:ID", "VAT")
-		w.close("cac:TaxScheme")
-		w.close("cac:PartyTaxScheme")
-	}
+	w.open("cac:PostalAddress")
+	w.open("cac:Country")
+	w.leaf("cbc:IdentificationCode", "JO")
+	w.close("cac:Country")
+	w.close("cac:PostalAddress")
+	w.open("cac:PartyTaxScheme")
+	w.leaf("cbc:CompanyID", p.TaxNumber)
+	w.open("cac:TaxScheme")
+	w.leaf("cbc:ID", "VAT")
+	w.close("cac:TaxScheme")
+	w.close("cac:PartyTaxScheme")
 	w.open("cac:PartyLegalEntity")
 	w.leaf("cbc:RegistrationName", p.Name)
 	w.close("cac:PartyLegalEntity")
-	if p.Phone != "" && !seller {
-		w.open("cac:Contact")
-		w.leaf("cbc:Telephone", p.Phone)
-		w.close("cac:Contact")
-	}
 	w.close("cac:Party")
+}
+
+func (i Invoice) writeBuyer(w *writer, p Party) {
+	w.open("cac:Party")
+	if p.IDScheme != "" {
+		w.open("cac:PartyIdentification")
+		w.leaf("cbc:ID", p.IDNumber, "schemeID", p.IDScheme)
+		w.close("cac:PartyIdentification")
+	}
+	w.open("cac:PostalAddress")
+	if p.PostalCode != "" {
+		w.leaf("cbc:PostalZone", p.PostalCode)
+	}
+	if p.CityCode != "" {
+		w.leaf("cbc:CountrySubentityCode", p.CityCode)
+	}
+	w.open("cac:Country")
+	w.leaf("cbc:IdentificationCode", "JO")
+	w.close("cac:Country")
+	w.close("cac:PostalAddress")
+	w.open("cac:PartyTaxScheme")
+	if p.TaxNumber != "" {
+		w.leaf("cbc:CompanyID", p.TaxNumber)
+	}
+	w.open("cac:TaxScheme")
+	w.leaf("cbc:ID", "VAT")
+	w.close("cac:TaxScheme")
+	w.close("cac:PartyTaxScheme")
+	w.open("cac:PartyLegalEntity")
+	w.leaf("cbc:RegistrationName", p.Name)
+	w.close("cac:PartyLegalEntity")
+	w.close("cac:Party")
+	if p.Phone != "" {
+		w.open("cac:AccountingContact")
+		w.leaf("cbc:Telephone", p.Phone)
+		w.close("cac:AccountingContact")
+	}
 }
 
 func (i Invoice) RequestBody() ([]byte, error) {

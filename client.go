@@ -60,9 +60,15 @@ func NewClient(cfg Config) (*Client, error) {
 	return &Client{cfg: cfg}, nil
 }
 
+const (
+	StatusSubmitted        = "SUBMITTED"
+	StatusAlreadySubmitted = "ALREADY_SUBMITTED"
+	StatusNotSubmitted     = "NOT_SUBMITTED"
+)
+
 type Message struct {
-	Type     string `json:"EINV_TYPE,omitempty"`
-	Status   string `json:"EINV_STATUS,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Status   string `json:"status,omitempty"`
 	Code     string `json:"EINV_CODE,omitempty"`
 	Message  string `json:"EINV_MESSAGE,omitempty"`
 	Category string `json:"EINV_CATEGORY,omitempty"`
@@ -78,6 +84,7 @@ type Results struct {
 type Response struct {
 	Status     string  `json:"EINV_STATUS"`
 	Results    Results `json:"EINV_RESULTS"`
+	Signed     *string `json:"EINV_SINGED_INVOICE"`
 	QR         string  `json:"EINV_QR"`
 	Number     string  `json:"EINV_NUM"`
 	InvoiceID  string  `json:"EINV_INV_UUID"`
@@ -89,7 +96,10 @@ func (r *Response) Accepted() bool {
 	if r == nil {
 		return false
 	}
-	return len(r.Results.Errors) == 0 && !strings.EqualFold(r.Status, "ERROR") && !strings.EqualFold(r.Status, "REJECTED")
+	if len(r.Results.Errors) > 0 {
+		return false
+	}
+	return strings.EqualFold(r.Status, StatusSubmitted) || strings.EqualFold(r.Status, StatusAlreadySubmitted)
 }
 
 type APIError struct {

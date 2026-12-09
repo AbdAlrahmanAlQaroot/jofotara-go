@@ -13,8 +13,19 @@ const (
 type Payment string
 
 const (
-	PaymentCash   Payment = "01"
-	PaymentCredit Payment = "02"
+	PaymentCash   Payment = "1"
+	PaymentCredit Payment = "2"
+)
+
+type Scope string
+
+const (
+	ScopeLocal           Scope = "0"
+	ScopeExport          Scope = "1"
+	ScopeDevelopmentZone Scope = "2"
+	ScopeTransit         Scope = "3"
+	ScopeForeignTrade    Scope = "4"
+	ScopeFreeZone        Scope = "5"
 )
 
 type DocumentKind int
@@ -41,7 +52,10 @@ type Party struct {
 	Name                 string
 	TaxNumber            string
 	IncomeSourceSequence string
+	IDScheme             string
+	IDNumber             string
 	PostalCode           string
+	CityCode             string
 	Phone                string
 }
 
@@ -50,6 +64,7 @@ type Line struct {
 	Quantity    Amount
 	UnitPrice   Amount
 	Discount    Amount
+	SpecialTax  Amount
 	TaxCategory TaxCategory
 	TaxRate     int64
 	UnitCode    string
@@ -63,6 +78,7 @@ type OriginalInvoice struct {
 
 type Invoice struct {
 	Kind      DocumentKind
+	Scope     Scope
 	Sector    Sector
 	Payment   Payment
 	ID        string
@@ -83,15 +99,18 @@ type Totals struct {
 	LineExtension Amount
 	Discount      Amount
 	TaxExclusive  Amount
+	Special       Amount
 	Tax           Amount
 	TaxInclusive  Amount
 	Payable       Amount
 }
 
 type LineTotals struct {
-	Gross Amount
-	Net   Amount
-	Tax   Amount
+	Gross    Amount
+	Net      Amount
+	Special  Amount
+	Tax      Amount
+	Rounding Amount
 }
 
 func (i Invoice) TypeCode() string {
@@ -102,7 +121,11 @@ func (i Invoice) TypeCode() string {
 }
 
 func (i Invoice) TypeName() string {
-	return string(i.Payment) + string(i.Sector)[0:1]
+	scope := i.Scope
+	if scope == "" {
+		scope = ScopeLocal
+	}
+	return string(scope) + string(i.Payment) + string(i.Sector)
 }
 
 func (l Line) Totals() LineTotals {
@@ -112,19 +135,23 @@ func (l Line) Totals() LineTotals {
 	if l.TaxCategory != TaxStandard {
 		rate = 0
 	}
-	return LineTotals{Gross: gross, Net: net, Tax: net.Percent(rate)}
+	tax := (net + l.SpecialTax).Percent(rate)
+	return LineTotals{Gross: gross, Net: net, Special: l.SpecialTax, Tax: tax, Rounding: net + l.SpecialTax + tax}
 }
 
 func (i Invoice) Totals() Totals {
 	var t Totals
+	var rounding Amount
 	for _, l := range i.Lines {
 		lt := l.Totals()
 		t.LineExtension += lt.Net
 		t.Discount += l.Discount
-		t.TaxExclusive += lt.Net
+		t.TaxExclusive += lt.Gross
+		t.Special += lt.Special
 		t.Tax += lt.Tax
+		rounding += lt.Rounding
 	}
-	t.TaxInclusive = t.TaxExclusive + t.Tax
-	t.Payable = t.TaxInclusive
+	t.TaxInclusive = rounding
+	t.Payable = rounding
 	return t
 }
