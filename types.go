@@ -76,6 +76,7 @@ type Invoice struct {
 	Lines     []Line
 	Original  *OriginalInvoice
 	Reason    string
+	Declared  *Totals
 }
 
 type Totals struct {
@@ -118,7 +119,7 @@ func (i Invoice) Totals() Totals {
 	var t Totals
 	for _, l := range i.Lines {
 		lt := l.Totals()
-		t.LineExtension += lt.Gross
+		t.LineExtension += lt.Net
 		t.Discount += l.Discount
 		t.TaxExclusive += lt.Net
 		t.Tax += lt.Tax

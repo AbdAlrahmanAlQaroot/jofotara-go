@@ -107,6 +107,28 @@ func (i Invoice) Validate() error {
 	} else if i.Original != nil {
 		add("Original is only allowed on a credit note")
 	}
+	if i.Declared != nil && len(i.Lines) > 0 {
+		want := i.Totals()
+		d := *i.Declared
+		if d.LineExtension != want.LineExtension {
+			add("LineExtension %s does not equal the sum of line amounts %s", d.LineExtension, want.LineExtension)
+		}
+		if d.Discount != want.Discount {
+			add("Discount %s does not equal the sum of line discounts %s", d.Discount, want.Discount)
+		}
+		if d.TaxExclusive != want.TaxExclusive {
+			add("TaxExclusive %s does not equal %s", d.TaxExclusive, want.TaxExclusive)
+		}
+		if d.Tax != want.Tax {
+			add("Tax %s does not equal the sum of line taxes %s", d.Tax, want.Tax)
+		}
+		if d.TaxInclusive != d.TaxExclusive+d.Tax {
+			add("TaxInclusive %s does not equal TaxExclusive plus Tax", d.TaxInclusive)
+		}
+		if d.Payable != d.TaxInclusive {
+			add("Payable %s does not equal TaxInclusive %s", d.Payable, d.TaxInclusive)
+		}
+	}
 	if len(p) > 0 {
 		return &ValidationError{Problems: p}
 	}

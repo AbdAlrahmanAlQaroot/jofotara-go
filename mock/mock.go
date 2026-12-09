@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -105,12 +106,19 @@ type doc struct {
 			} `xml:"PartyIdentification"`
 		} `xml:"Party"`
 	} `xml:"SellerSupplierParty"`
+	Tax struct {
+		Amount string `xml:"TaxAmount"`
+	} `xml:"TaxTotal"`
 	Monetary struct {
-		Payable string `xml:"PayableAmount"`
+		LineExtension string `xml:"LineExtensionAmount"`
+		TaxExclusive  string `xml:"TaxExclusiveAmount"`
+		TaxInclusive  string `xml:"TaxInclusiveAmount"`
+		Payable       string `xml:"PayableAmount"`
 	} `xml:"LegalMonetaryTotal"`
 	Lines []struct {
-		ID  string `xml:"ID"`
-		Qty string `xml:"InvoicedQuantity"`
+		ID            string `xml:"ID"`
+		Qty           string `xml:"InvoicedQuantity"`
+		LineExtension string `xml:"LineExtensionAmount"`
 	} `xml:"InvoiceLine"`
 }
 
@@ -213,10 +221,24 @@ func check(d doc) []message {
 	req(icv, "ICV-001", "ICV additional document reference is required")
 	req(len(d.Lines) > 0, "LINE-001", "at least one InvoiceLine is required")
 	req(d.Monetary.Payable != "", "TOT-001", "PayableAmount is required")
+	if len(d.Lines) > 0 && d.Monetary.Payable != "" {
+		var sum int64
+		for _, l := range d.Lines {
+			sum += milli(l.LineExtension)
+		}
+		req(milli(d.Monetary.LineExtension) == sum, "TOT-002", "LineExtensionAmount must equal the sum of line amounts")
+		req(milli(d.Monetary.TaxExclusive) == sum, "TOT-003", "TaxExclusiveAmount must equal the sum of line amounts")
+		req(milli(d.Monetary.TaxInclusive) == milli(d.Monetary.TaxExclusive)+milli(d.Tax.Amount), "TOT-004", "TaxInclusiveAmount must equal TaxExclusiveAmount plus tax")
+		req(milli(d.Monetary.Payable) == milli(d.Monetary.TaxInclusive), "TOT-005", "PayableAmount must equal TaxInclusiveAmount")
+	}
 	if d.TypeCode.Value == "381" {
 		req(d.Billing.Ref.ID != "" && d.Billing.Ref.UUID != "", "REF-000", "credit note requires a BillingReference with ID and UUID")
 	}
 	return out
+}
+
+func milli(s string) int64 {
+	return int64(math.Round(parseAmount(s) * 1000))
 }
 
 func parseAmount(s string) float64 {
