@@ -2,8 +2,11 @@ package jofotara
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
+
+var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 type ValidationError struct {
 	Problems []string
@@ -22,6 +25,8 @@ func (i Invoice) Validate() error {
 	}
 	if strings.TrimSpace(i.UUID) == "" {
 		add("UUID is required")
+	} else if !uuidRE.MatchString(i.UUID) {
+		add("UUID must be a valid UUID")
 	}
 	if i.Counter <= 0 {
 		add("Counter must be positive")
@@ -58,6 +63,8 @@ func (i Invoice) Validate() error {
 	}
 	if strings.TrimSpace(i.Seller.IncomeSourceSequence) == "" {
 		add("Seller.IncomeSourceSequence is required")
+	} else if !isDigits(i.Seller.IncomeSourceSequence) {
+		add("Seller.IncomeSourceSequence must be digits only")
 	}
 	if i.Buyer != nil {
 		validateBuyer(*i.Buyer, add)
@@ -116,6 +123,9 @@ func (i Invoice) Validate() error {
 			}
 			if i.Original.Amount <= 0 {
 				add("Original.Amount must be positive")
+			}
+			if i.Original.TypeName != "" && i.Original.TypeName != i.TypeName() {
+				add("Original.TypeName %s must equal the credit note type name %s", i.Original.TypeName, i.TypeName())
 			}
 		}
 		if strings.TrimSpace(i.Reason) == "" {

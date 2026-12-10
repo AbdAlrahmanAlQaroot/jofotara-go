@@ -11,6 +11,9 @@ const (
 	nsInvoice = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
 	nsCAC     = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
 	nsCBC     = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
+	nsEXT     = "urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2"
+
+	amountCurrency = "JO"
 )
 
 type writer struct {
@@ -70,7 +73,7 @@ func (i Invoice) Build() ([]byte, error) {
 	tot := i.Totals()
 	w := &writer{}
 	w.buf.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-	w.open("Invoice", "xmlns", nsInvoice, "xmlns:cac", nsCAC, "xmlns:cbc", nsCBC)
+	w.open("Invoice", "xmlns", nsInvoice, "xmlns:cac", nsCAC, "xmlns:cbc", nsCBC, "xmlns:ext", nsEXT)
 	w.leaf("cbc:ProfileID", "reporting:1.0")
 	w.leaf("cbc:ID", i.ID)
 	w.leaf("cbc:UUID", i.UUID)
@@ -102,12 +105,7 @@ func (i Invoice) Build() ([]byte, error) {
 	w.close("cac:AccountingSupplierParty")
 
 	w.open("cac:AccountingCustomerParty")
-	if i.Buyer != nil {
-		i.writeBuyer(w, *i.Buyer)
-	} else {
-		w.open("cac:Party")
-		w.close("cac:Party")
-	}
+	i.writeBuyer(w, i.buyer())
 	w.close("cac:AccountingCustomerParty")
 
 	w.open("cac:SellerSupplierParty")
@@ -125,24 +123,45 @@ func (i Invoice) Build() ([]byte, error) {
 		w.close("cac:PaymentMeans")
 	}
 
-	w.open("cac:AllowanceCharge")
-	w.leaf("cbc:ChargeIndicator", "false")
-	w.leaf("cbc:AllowanceChargeReason", "discount")
-	w.leaf("cbc:Amount", tot.Discount.String(), "currencyID", cur)
-	w.close("cac:AllowanceCharge")
+	if tot.Discount > 0 {
+		w.open("cac:AllowanceCharge")
+		w.leaf("cbc:ChargeIndicator", "false")
+		w.leaf("cbc:AllowanceChargeReason", "discount")
+		w.leaf("cbc:Amount", tot.Discount.String(), "currencyID", amountCurrency)
+		w.close("cac:AllowanceCharge")
+	}
 
 	taxed := i.Sector != SectorIncome
 	if taxed {
 		w.open("cac:TaxTotal")
-		w.leaf("cbc:TaxAmount", tot.Tax.String(), "currencyID", cur)
+		w.leaf("cbc:TaxAmount", tot.Tax.String(), "currencyID", amountCurrency)
+		for _, g := range i.taxGroups() {
+			w.open("cac:TaxSubtotal")
+			w.leaf("cbc:TaxableAmount", g.taxable.String(), "currencyID", amountCurrency)
+			w.leaf("cbc:TaxAmount", g.tax.String(), "currencyID", amountCurrency)
+			w.open("cac:TaxCategory")
+			w.leaf("cbc:ID", string(g.category), "schemeAgencyID", "6", "schemeID", "UN/ECE 5305")
+			w.leaf("cbc:Percent", strconv.FormatInt(g.rate, 10))
+			w.open("cac:TaxScheme")
+			w.leaf("cbc:ID", "VAT", "schemeAgencyID", "6", "schemeID", "UN/ECE 5153")
+			w.close("cac:TaxScheme")
+			w.close("cac:TaxCategory")
+			w.close("cac:TaxSubtotal")
+		}
 		w.close("cac:TaxTotal")
 	}
 
+	salesReturn := i.Kind == KindCreditNote && i.Sector == SectorGeneral
 	w.open("cac:LegalMonetaryTotal")
-	w.leaf("cbc:TaxExclusiveAmount", tot.TaxExclusive.String(), "currencyID", cur)
-	w.leaf("cbc:TaxInclusiveAmount", tot.TaxInclusive.String(), "currencyID", cur)
-	w.leaf("cbc:AllowanceTotalAmount", tot.Discount.String(), "currencyID", cur)
-	w.leaf("cbc:PayableAmount", tot.Payable.String(), "currencyID", cur)
+	w.leaf("cbc:TaxExclusiveAmount", tot.TaxExclusive.String(), "currencyID", amountCurrency)
+	w.leaf("cbc:TaxInclusiveAmount", tot.TaxInclusive.String(), "currencyID", amountCurrency)
+	if tot.Discount > 0 {
+		w.leaf("cbc:AllowanceTotalAmount", tot.Discount.String(), "currencyID", amountCurrency)
+	}
+	if salesReturn {
+		w.leaf("cbc:PrepaidAmount", "0.000", "currencyID", amountCurrency)
+	}
+	w.leaf("cbc:PayableAmount", tot.Payable.String(), "currencyID", amountCurrency)
 	w.close("cac:LegalMonetaryTotal")
 
 	special := i.Sector == SectorSpecial
@@ -155,16 +174,16 @@ func (i Invoice) Build() ([]byte, error) {
 		w.open("cac:InvoiceLine")
 		w.leaf("cbc:ID", strconv.Itoa(n+1))
 		w.leaf("cbc:InvoicedQuantity", l.Quantity.String(), "unitCode", unit)
-		w.leaf("cbc:LineExtensionAmount", lt.Net.String(), "currencyID", cur)
+		w.leaf("cbc:LineExtensionAmount", lt.Net.String(), "currencyID", amountCurrency)
 		if taxed {
 			withBase := i.Kind == KindCreditNote || special
 			w.open("cac:TaxTotal")
-			w.leaf("cbc:TaxAmount", lt.Tax.String(), "currencyID", cur)
-			w.leaf("cbc:RoundingAmount", lt.Rounding.String(), "currencyID", cur)
+			w.leaf("cbc:TaxAmount", lt.Tax.String(), "currencyID", amountCurrency)
+			w.leaf("cbc:RoundingAmount", lt.Rounding.String(), "currencyID", amountCurrency)
 			if special {
 				w.open("cac:TaxSubtotal")
-				w.leaf("cbc:TaxableAmount", lt.Net.String(), "currencyID", cur)
-				w.leaf("cbc:TaxAmount", lt.Special.String(), "currencyID", cur)
+				w.leaf("cbc:TaxableAmount", lt.Net.String(), "currencyID", amountCurrency)
+				w.leaf("cbc:TaxAmount", lt.Special.String(), "currencyID", amountCurrency)
 				w.open("cac:TaxCategory")
 				w.leaf("cbc:ID", "S", "schemeAgencyID", "6", "schemeID", "UN/ECE 5305")
 				w.open("cac:TaxScheme")
@@ -175,9 +194,9 @@ func (i Invoice) Build() ([]byte, error) {
 			}
 			w.open("cac:TaxSubtotal")
 			if withBase {
-				w.leaf("cbc:TaxableAmount", lt.Net.String(), "currencyID", cur)
+				w.leaf("cbc:TaxableAmount", lt.Net.String(), "currencyID", amountCurrency)
 			}
-			w.leaf("cbc:TaxAmount", lt.Tax.String(), "currencyID", cur)
+			w.leaf("cbc:TaxAmount", lt.Tax.String(), "currencyID", amountCurrency)
 			w.open("cac:TaxCategory")
 			w.leaf("cbc:ID", string(l.TaxCategory), "schemeAgencyID", "6", "schemeID", "UN/ECE 5305")
 			w.leaf("cbc:Percent", strconv.FormatInt(effectiveRate(l), 10))
@@ -192,17 +211,55 @@ func (i Invoice) Build() ([]byte, error) {
 		w.leaf("cbc:Name", l.Name)
 		w.close("cac:Item")
 		w.open("cac:Price")
-		w.leaf("cbc:PriceAmount", l.UnitPrice.String(), "currencyID", cur)
+		w.leaf("cbc:PriceAmount", l.UnitPrice.String(), "currencyID", amountCurrency)
+		if salesReturn {
+			w.leaf("cbc:BaseQuantity", "1", "unitCode", "C62")
+		}
 		w.open("cac:AllowanceCharge")
 		w.leaf("cbc:ChargeIndicator", "false")
 		w.leaf("cbc:AllowanceChargeReason", "DISCOUNT")
-		w.leaf("cbc:Amount", l.Discount.String(), "currencyID", cur)
+		w.leaf("cbc:Amount", l.Discount.String(), "currencyID", amountCurrency)
 		w.close("cac:AllowanceCharge")
 		w.close("cac:Price")
 		w.close("cac:InvoiceLine")
 	}
 	w.close("Invoice")
 	return w.buf.Bytes(), nil
+}
+
+type taxGroup struct {
+	category TaxCategory
+	rate     int64
+	taxable  Amount
+	tax      Amount
+}
+
+func (i Invoice) taxGroups() []taxGroup {
+	var out []taxGroup
+	for _, l := range i.Lines {
+		lt := l.Totals()
+		r := effectiveRate(l)
+		found := false
+		for k := range out {
+			if out[k].category == l.TaxCategory && out[k].rate == r {
+				out[k].taxable += lt.Net
+				out[k].tax += lt.Tax
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, taxGroup{category: l.TaxCategory, rate: r, taxable: lt.Net, tax: lt.Tax})
+		}
+	}
+	return out
+}
+
+func (i Invoice) buyer() Party {
+	if i.Buyer != nil {
+		return *i.Buyer
+	}
+	return Party{IDScheme: "TN", IDNumber: "0", Name: "Cash customer"}
 }
 
 func effectiveRate(l Line) int64 {

@@ -71,9 +71,10 @@ type Line struct {
 }
 
 type OriginalInvoice struct {
-	ID     string
-	UUID   string
-	Amount Amount
+	ID       string
+	UUID     string
+	Amount   Amount
+	TypeName string
 }
 
 type Invoice struct {

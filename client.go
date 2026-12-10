@@ -134,7 +134,6 @@ func (c *Client) SubmitBody(ctx context.Context, body []byte) (*Response, error)
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
 	req.Header.Set(c.cfg.ClientIDHeader, c.cfg.ClientID)
 	req.Header.Set(c.cfg.SecretHeader, c.cfg.SecretKey)
 	res, err := c.cfg.HTTPClient.Do(req)
