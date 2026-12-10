@@ -5,36 +5,45 @@ Go library for building UBL 2.1 invoices and credit notes for Jordan's JoFotara 
 ## Status
 
 - Early and unreleased. The API may change.
-- Not affiliated with, endorsed by or connected to the Income and Sales Tax Department (ISTD) or the Ministry of Digital Economy and Entrepreneurship.
-- The document structure follows public community implementations. It was not checked against ISTD's official guide, and it was not tested against the live ISTD system.
+- Unofficial. Not affiliated with, endorsed by or connected to the Income and Sales Tax Department (ISTD) or the Ministry of Digital Economy and Entrepreneurship.
+- Built against ISTD's JoFotara technical guide for linking to the national invoicing system, version 1.5 (Arabic, dated 2026/5/12, approved 2026/5/14, 107 pages). Page numbers below are that guide's. Re-check the current guide before relying on this library.
+- Cross-checked with two community implementations (both MIT). Where they differ from the guide, the guide is followed.
+- Not tested against the live ISTD system.
 - Nothing here is tax or legal advice.
 
-What it follows:
+What it follows in the guide:
 
-- `POST https://backend.jofotara.gov.jo/core/invoices/` with `Client-Id`, `Secret-Key` and `Content-Type: application/json`, body `{"invoice": "<base64 UBL XML>"}`.
-- Amounts carry `currencyID="JO"` while `DocumentCurrencyCode` and `TaxCurrencyCode` are `JOD`.
-- `InvoiceTypeCode` is `388` for invoices and `381` for credit notes, with a three digit `name` (scope, payment, sector).
-- A default buyer (`TN` 0, "Cash customer") is sent when none is given.
-- The document `AllowanceCharge` and `AllowanceTotalAmount` are emitted only when there is a discount.
-- Taxed documents carry one document `TaxSubtotal` per category and rate; income documents carry no tax block.
-- Sales returns (general sector credit notes) carry `BaseQuantity` 1 on each line price and a `PrepaidAmount` of 0.
-- `Invoice.Validate` checks the UUID format, a numeric income source sequence, and, when `Original.TypeName` is set, that it equals the credit note type name.
+- Submission (p.96): `POST https://backend.jofotara.gov.jo/core/invoices/` with `Client-Id`, `Secret-Key` and `Content-Type: application/json`, body `{"invoice": "<base64 UBL XML>"}`.
+- Structure (p.10, p.102): UBL 2.1 `Invoice` with the `cac`, `cbc` and `ext` namespaces, the opening `Invoice` tag on a single line.
+- Amounts (p.18, p.39): `currencyID="JO"` on amounts while `DocumentCurrencyCode` and `TaxCurrencyCode` are `JOD`.
+- Type code and name (p.12, p.24, p.58): `388` for invoices and `381` for returns, with a three digit `name` for scope, payment and sector; a return takes the type name and currency of the original.
+- Income documents (p.11-31): no tax block. General and special documents (p.32-84): a document `TaxTotal` with `TaxAmount` only.
+- Totals (p.18, p.39, p.64-66): the document `AllowanceCharge` and `AllowanceTotalAmount` are always present; `TaxExclusiveAmount` is the sum of quantity times price, `TaxInclusiveAmount` and `PayableAmount` the sum of line rounding amounts.
+- Lines (p.20, p.41, p.67): `LineExtensionAmount` is quantity times price minus discount; `S`, `Z` and `O` tax categories with `Percent` (p.42); special sector lines carry the special tax subtotal (`OTH`) before the general one.
+- Returns (p.23-31, p.45-56, p.72-84): `BillingReference`, `PaymentMeans` with the reason, return line subtotals with `TaxableAmount`; general sector returns add `BaseQuantity` 1 to each line price (p.53).
+- Buyer (p.16-17, p.101): identification types `NIN`, `PN`, `TN`, postal code up to 5 digits, governorate codes, phone 9 to 14 digits, buyer name required for credit invoices and for cash invoices above 10000 JOD.
+- Response (p.97-100): `EINV_STATUS` of `SUBMITTED`, `ALREADY_SUBMITTED` or `NOT_SUBMITTED`, `EINV_RESULTS`, `EINV_QR`, `EINV_NUM`, `EINV_INV_UUID`.
+
+Where the guide is silent and a community choice was kept:
+
+- A default buyer (`TN` 0, "Cash customer") is sent when none is given and the buyer is optional.
+- `Invoice.Validate` requires a numeric income source sequence and, when `Original.TypeName` is set, that it equals the credit note type name. The UUID is only required to be non-empty, since the guide's own sample UUID is not in canonical form.
+- No explicit `Accept` header is sent.
 
 Known gaps and open questions:
 
-- Amounts use 3 decimals. The community implementations use 6 and 9, which disagree with each other, so this was left unchanged.
-- Cumulative return limits and per-line return tracking are not implemented.
-- Special sales: general tax is computed on the line amount plus special tax, while the VAT subtotal `TaxableAmount` is the line amount. Unverified.
-- Buyer identification schemes (`NIN`, `PN`, `TN`) and the governorate code list follow one community source; the other differs.
+- Amounts use 3 decimals. The guide allows up to 9 with a tolerance of 0.001 (p.20, p.39), so more than 3 is rejected here.
+- Cumulative return limits and per-line return tracking (p.23) are not implemented.
+- Tax `Percent` accepts 0 to 100. The guide lists 16, 10, 8, 7, 5, 4, 3, 2, 1 and 0 (p.42) and says other rates return HTTP 500 (p.101).
 - Acceptance: `Response.Accepted` is true for `SUBMITTED` and `ALREADY_SUBMITTED`; one community client also requires a QR code.
 - The QR code comes from the server in `EINV_QR`; none is generated here.
 
 ## Sources
 
-Structure and field facts were taken from these public projects (read through their public source, no code copied):
-
-- [jafar-albadarneh/jofotara](https://github.com/jafar-albadarneh/jofotara), PHP SDK, MIT
-- [balwahidi/jofotara-kit](https://github.com/balwahidi/jofotara-kit), TypeScript mock, validator and client, MIT
+- ISTD technical guide v1.5, published on istd.gov.jo (not redistributed here).
+- Community implementations, read through their public source, no code copied:
+  - [jafar-albadarneh/jofotara](https://github.com/jafar-albadarneh/jofotara), PHP SDK, MIT
+  - [balwahidi/jofotara-kit](https://github.com/balwahidi/jofotara-kit), TypeScript mock, validator and client, MIT
 
 ## Install
 

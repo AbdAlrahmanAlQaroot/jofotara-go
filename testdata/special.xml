@@ -61,28 +61,6 @@
   </cac:AllowanceCharge>
   <cac:TaxTotal>
     <cbc:TaxAmount currencyID="JO">1.080</cbc:TaxAmount>
-    <cac:TaxSubtotal>
-      <cbc:TaxableAmount currencyID="JO">6.750</cbc:TaxableAmount>
-      <cbc:TaxAmount currencyID="JO">1.080</cbc:TaxAmount>
-      <cac:TaxCategory>
-        <cbc:ID schemeAgencyID="6" schemeID="UN/ECE 5305">S</cbc:ID>
-        <cbc:Percent>16</cbc:Percent>
-        <cac:TaxScheme>
-          <cbc:ID schemeAgencyID="6" schemeID="UN/ECE 5153">VAT</cbc:ID>
-        </cac:TaxScheme>
-      </cac:TaxCategory>
-    </cac:TaxSubtotal>
-    <cac:TaxSubtotal>
-      <cbc:TaxableAmount currencyID="JO">1.500</cbc:TaxableAmount>
-      <cbc:TaxAmount currencyID="JO">0.000</cbc:TaxAmount>
-      <cac:TaxCategory>
-        <cbc:ID schemeAgencyID="6" schemeID="UN/ECE 5305">Z</cbc:ID>
-        <cbc:Percent>0</cbc:Percent>
-        <cac:TaxScheme>
-          <cbc:ID schemeAgencyID="6" schemeID="UN/ECE 5153">VAT</cbc:ID>
-        </cac:TaxScheme>
-      </cac:TaxCategory>
-    </cac:TaxSubtotal>
   </cac:TaxTotal>
   <cac:LegalMonetaryTotal>
     <cbc:TaxExclusiveAmount currencyID="JO">9.000</cbc:TaxExclusiveAmount>

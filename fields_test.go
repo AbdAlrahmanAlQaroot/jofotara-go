@@ -41,11 +41,11 @@ func TestWalkInBuyer(t *testing.T) {
 	}
 }
 
-func TestDocumentTaxSubtotals(t *testing.T) {
+func TestGuideP39HeaderTaxTotalHasNoSubtotal(t *testing.T) {
 	x := build(t, cases()["general"])
 	head := x[:strings.Index(x, "<cac:LegalMonetaryTotal>")]
-	if strings.Count(head, "<cac:TaxSubtotal>") != 2 {
-		t.Fatal("expected one document subtotal per category and rate")
+	if strings.Count(head, "<cac:TaxSubtotal>") != 0 || strings.Count(head, "<cac:TaxTotal>") != 1 {
+		t.Fatal("document TaxTotal carries TaxAmount only")
 	}
 	inc := build(t, cases()["income"])
 	if strings.Contains(inc, "TaxTotal") {
@@ -53,45 +53,123 @@ func TestDocumentTaxSubtotals(t *testing.T) {
 	}
 }
 
-func TestDiscountConditional(t *testing.T) {
-	inv := cases()["general"]
-	for i := range inv.Lines {
-		inv.Lines[i].Discount = 0
-	}
-	x := build(t, inv)
-	if strings.Contains(x, "AllowanceTotalAmount") || strings.Contains(x[:strings.Index(x, "<cac:InvoiceLine>")], "<cac:AllowanceCharge>") {
-		t.Fatal("zero discount must not emit document allowance")
-	}
-	if !strings.Contains(build(t, cases()["general"]), "AllowanceTotalAmount") {
-		t.Fatal("discount must emit allowance total")
+func TestGuideP18P39DiscountAlwaysEmitted(t *testing.T) {
+	for name, inv := range cases() {
+		for i := range inv.Lines {
+			inv.Lines[i].Discount = 0
+		}
+		x := build(t, inv)
+		head := x[:strings.Index(x, "<cac:InvoiceLine>")]
+		if !strings.Contains(head, "<cbc:AllowanceChargeReason>discount</cbc:AllowanceChargeReason>") || !strings.Contains(head, "<cbc:AllowanceTotalAmount currencyID=\"JO\">0.000") {
+			t.Fatal(name, "document discount must be emitted even when zero")
+		}
+		if strings.Count(x, "<cbc:AllowanceChargeReason>DISCOUNT</cbc:AllowanceChargeReason>") != len(inv.Lines) {
+			t.Fatal(name, "line discount must be emitted even when zero")
+		}
 	}
 }
 
-func TestSalesReturnFields(t *testing.T) {
+func TestGuideP53SalesReturnLines(t *testing.T) {
 	x := build(t, cases()["credit_note"])
 	if strings.Count(x, `<cbc:BaseQuantity unitCode="C62">1</cbc:BaseQuantity>`) != 2 {
 		t.Fatal("BaseQuantity missing")
 	}
-	if strings.Index(x, "PrepaidAmount") > strings.Index(x, "<cbc:PayableAmount") || !strings.Contains(x, "PrepaidAmount") {
-		t.Fatal("PrepaidAmount must precede PayableAmount")
+	if strings.Contains(x, "PrepaidAmount") {
+		t.Fatal("PrepaidAmount is not in the guide")
 	}
-	g := build(t, cases()["general"])
-	if strings.Contains(g, "BaseQuantity") || strings.Contains(g, "PrepaidAmount") {
-		t.Fatal("only sales returns carry these")
+	for _, name := range []string{"general", "special", "income"} {
+		if strings.Contains(build(t, cases()[name]), "BaseQuantity") {
+			t.Fatal(name, "must not carry BaseQuantity")
+		}
 	}
 }
 
-func TestFieldValidation(t *testing.T) {
+func TestGuideP102SingleLineInvoiceTag(t *testing.T) {
+	for name, inv := range cases() {
+		x := build(t, inv)
+		start := strings.Index(x, "<Invoice")
+		end := strings.Index(x[start:], ">")
+		if strings.Contains(x[start:start+end], "\n") {
+			t.Fatal(name, "Invoice start tag must be on one line")
+		}
+		for _, ns := range []string{"xmlns=", "xmlns:cac=", "xmlns:cbc=", "xmlns:ext="} {
+			if !strings.Contains(x[start:start+end], ns) {
+				t.Fatal(name, "missing", ns)
+			}
+		}
+	}
+}
+
+func TestGuideP14UUIDNotConstrainedToCanonicalForm(t *testing.T) {
 	inv := cases()["general"]
-	inv.UUID = "not-a-uuid"
-	if inv.Validate() == nil {
-		t.Fatal("bad uuid accepted")
+	inv.UUID = "0043e15e-740b-4e1b-889d-504afdb1d1d"
+	if err := inv.Validate(); err != nil {
+		t.Fatal(err)
 	}
-	inv = cases()["general"]
-	inv.Seller.IncomeSourceSequence = "12ab"
+	inv.UUID = ""
 	if inv.Validate() == nil {
-		t.Fatal("non numeric sequence accepted")
+		t.Fatal("empty uuid accepted")
 	}
+}
+
+func TestGuideP16P101BuyerNameRequired(t *testing.T) {
+	inv := cases()["general"]
+	inv.Buyer = nil
+	if err := inv.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	inv.Payment = jo.PaymentCredit
+	if inv.Validate() == nil {
+		t.Fatal("credit invoice without buyer accepted")
+	}
+	inv.Buyer = &jo.Party{Name: "Buyer"}
+	if err := inv.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	big := cases()["general"]
+	big.Buyer = nil
+	big.Lines = []jo.Line{{Name: "Machine", Quantity: jo.MustAmount("1"), UnitPrice: jo.MustAmount("10000.001"), TaxCategory: jo.TaxExempt}}
+	if big.Validate() == nil {
+		t.Fatal("cash invoice above 10000 without buyer accepted")
+	}
+	big.Lines[0].UnitPrice = jo.MustAmount("10000")
+	if err := big.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGuideP43GeneralSampleTotals(t *testing.T) {
+	inv := cases()["general"]
+	inv.Lines = []jo.Line{
+		{Name: "Biscuit", Quantity: jo.MustAmount("33"), UnitPrice: jo.MustAmount("2"), Discount: jo.MustAmount("2"), TaxCategory: jo.TaxStandard, TaxRate: 7},
+		{Name: "Choclate", Quantity: jo.MustAmount("10"), UnitPrice: jo.MustAmount("5"), TaxCategory: jo.TaxExempt},
+	}
+	g := inv.Totals()
+	if g.TaxExclusive.String() != "116.000" || g.Tax.String() != "4.480" || g.TaxInclusive.String() != "118.480" || g.Discount.String() != "2.000" || g.Payable.String() != "118.480" {
+		t.Fatal(g)
+	}
+	if inv.Lines[0].Totals().Rounding.String() != "68.480" {
+		t.Fatal(inv.Lines[0].Totals())
+	}
+}
+
+func TestGuideP66P69SpecialSampleTotals(t *testing.T) {
+	inv := cases()["special"]
+	line := jo.Line{Quantity: jo.MustAmount("10"), UnitPrice: jo.MustAmount("50"), Discount: jo.MustAmount("5"), SpecialTax: jo.MustAmount("10"), TaxCategory: jo.TaxStandard, TaxRate: 10}
+	line.Name = "Malboro"
+	l2 := line
+	l2.Name = "Malboro2"
+	inv.Lines = []jo.Line{line, l2}
+	g := inv.Totals()
+	if g.TaxExclusive.String() != "1000.000" || g.Tax.String() != "101.000" || g.TaxInclusive.String() != "1111.000" || g.Discount.String() != "10.000" || g.Payable.String() != "1111.000" {
+		t.Fatal(g)
+	}
+	if lt := line.Totals(); lt.Net.String() != "495.000" || lt.Tax.String() != "50.500" || lt.Rounding.String() != "555.500" {
+		t.Fatal(lt)
+	}
+}
+
+func TestGuideP24ReturnTypeFollowsOriginal(t *testing.T) {
 	cn := cases()["credit_note"]
 	cn.Original.TypeName = "022"
 	if cn.Validate() == nil {
@@ -103,7 +181,22 @@ func TestFieldValidation(t *testing.T) {
 	}
 }
 
-func TestRequestHeaders(t *testing.T) {
+func TestGuideP27P50P77ReturnReason(t *testing.T) {
+	x := build(t, cases()["credit_note"])
+	if !strings.Contains(x, `<cbc:PaymentMeansCode listID="UN/ECE 4461">10</cbc:PaymentMeansCode>`) || !strings.Contains(x, "<cbc:InstructionNote>Customer return</cbc:InstructionNote>") {
+		t.Fatal("return reason missing")
+	}
+}
+
+func TestSequenceDigitsOnly(t *testing.T) {
+	inv := cases()["general"]
+	inv.Seller.IncomeSourceSequence = "12ab"
+	if inv.Validate() == nil {
+		t.Fatal("non numeric sequence accepted")
+	}
+}
+
+func TestGuideP96RequestHeaders(t *testing.T) {
 	var got http.Header
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r.Header.Clone()
