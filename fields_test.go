@@ -217,3 +217,42 @@ func TestGuideP96RequestHeaders(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestCurrencyListGuideP13(t *testing.T) {
+	codes := []string{"USD", "EUR", "SAR", "AED", "OMR", "GBP", "QAR", "KWD", "BHD", "AUD", "CAD", "JPY", "CHF", "TRY", "SYP", "EGP", "SEK"}
+	for _, c := range codes {
+		inv := cases()["general"]
+		inv.Currency = c
+		if err := inv.Validate(); err != nil {
+			t.Fatalf("%s rejected: %v", c, err)
+		}
+	}
+	for _, c := range []string{"XXX", "usd", "INR", "USDD", "US"} {
+		inv := cases()["general"]
+		inv.Currency = c
+		if err := inv.Validate(); err == nil {
+			t.Fatalf("%s accepted", c)
+		}
+	}
+}
+
+func TestBuyerNameForeignCurrencyGuideP16P101(t *testing.T) {
+	inv := cases()["general"]
+	inv.Currency = "USD"
+	inv.Buyer = nil
+	if err := inv.Validate(); err == nil {
+		t.Fatal("foreign cash invoice without buyer name and without JOD equivalent accepted")
+	}
+	inv.JODEquivalent = jo.MustAmount("9999.999")
+	if err := inv.Validate(); err != nil {
+		t.Fatalf("below limit with JOD equivalent rejected: %v", err)
+	}
+	inv.JODEquivalent = jo.MustAmount("10000.001")
+	if err := inv.Validate(); err == nil {
+		t.Fatal("above limit with JOD equivalent accepted without buyer name")
+	}
+	inv.Buyer = &jo.Party{Name: "Buyer"}
+	if err := inv.Validate(); err != nil {
+		t.Fatalf("buyer name given but rejected: %v", err)
+	}
+}

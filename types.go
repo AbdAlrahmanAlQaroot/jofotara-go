@@ -78,22 +78,23 @@ type OriginalInvoice struct {
 }
 
 type Invoice struct {
-	Kind      DocumentKind
-	Scope     Scope
-	Sector    Sector
-	Payment   Payment
-	ID        string
-	UUID      string
-	Counter   int64
-	IssueDate time.Time
-	Currency  string
-	Note      string
-	Seller    Party
-	Buyer     *Party
-	Lines     []Line
-	Original  *OriginalInvoice
-	Reason    string
-	Declared  *Totals
+	Kind          DocumentKind
+	Scope         Scope
+	Sector        Sector
+	Payment       Payment
+	ID            string
+	UUID          string
+	Counter       int64
+	IssueDate     time.Time
+	Currency      string
+	JODEquivalent Amount
+	Note          string
+	Seller        Party
+	Buyer         *Party
+	Lines         []Line
+	Original      *OriginalInvoice
+	Reason        string
+	Declared      *Totals
 }
 
 type Totals struct {
