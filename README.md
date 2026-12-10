@@ -27,7 +27,7 @@ What it follows in the guide:
 
 Where the guide is silent and a community choice was kept:
 
-- Foreign-currency cash invoices: the guide defines no exchange rate field and carries all amounts in the document currency (p.13, p.18), so the JOD equivalent cannot be computed. Set `Invoice.JODEquivalent` to the JOD value of the invoice and the 10000 JOD limit is applied to it; when it is not set, the buyer name is required for every foreign-currency cash invoice. `JODEquivalent` is never sent to ISTD.
+- Foreign-currency cash invoices: the guide defines no exchange rate field, says a currency change applies to the whole invoice (p.13), and its samples label every amount `currencyID="JO"` (p.18), so this library cannot compute the JOD equivalent from the document. Set `Invoice.JODEquivalent` to the JOD value of the invoice and the 10000 JOD limit is applied to it; when it is not set, the buyer name is required for every foreign-currency cash invoice. `JODEquivalent` is never sent to ISTD.
 
 - A default buyer (`TN` 0, "Cash customer") is sent when none is given and the buyer is optional.
 - `Invoice.Validate` requires a numeric income source sequence and, when `Original.TypeName` is set, that it equals the credit note type name. The UUID is only required to be non-empty, since the guide's own sample UUID is not in canonical form.
