@@ -70,7 +70,7 @@ res, err := client.Submit(ctx, inv)
 - Credit notes set `Kind: KindCreditNote`, `Original` (ID, UUID, amount) and `Reason`.
 - Non-success responses return `*APIError` carrying the status code and the raw body.
 - Tax categories: `S` standard, `Z` exempt, `O` zero-rated.
-- `Invoice.Declared` lets callers supply their own totals; `Validate` rejects any that disagree with the lines .
+- `Invoice.Declared` lets callers supply their own totals; `Validate` rejects any that disagree with the lines.
 - Buyer fields: `IDScheme` (`NIN`, `PN`, `TN`), `IDNumber`, `PostalCode`, `CityCode`, `Phone`.
 
 ## Mock server
@@ -88,7 +88,7 @@ _ = m
 cfg := jofotara.DefaultConfig("id", "secret")
 cfg.BaseURL = srv.URL
 ```
- The mock checks required fields, line and header totals (`TOT-002` to `TOT-008`), returns `ALREADY_SUBMITTED` with the original QR when the same ID and UUID are sent again, rejects an ID or UUID reused with a different counterpart, unknown or mismatched credit-note references, and credit notes whose total exceeds the original. It checks only what this library models; passing it does not mean ISTD would accept a document. Its QR value is a marked placeholder.
+The mock checks required fields, line and header totals (`TOT-002` to `TOT-008`), returns `ALREADY_SUBMITTED` with the original QR when the same ID and UUID are sent again, rejects an ID or UUID reused with a different counterpart, unknown or mismatched credit-note references, and credit notes whose total exceeds the original. It checks only what this library models; passing it does not mean ISTD would accept a document. Its QR value is a marked placeholder.
 
 ## Licence
 
