@@ -2,11 +2,8 @@ package jofotara
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 )
-
-var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 type ValidationError struct {
 	Problems []string
@@ -25,8 +22,6 @@ func (i Invoice) Validate() error {
 	}
 	if strings.TrimSpace(i.UUID) == "" {
 		add("UUID is required")
-	} else if !uuidRE.MatchString(i.UUID) {
-		add("UUID must be a valid UUID")
 	}
 	if i.Counter <= 0 {
 		add("Counter must be positive")
@@ -68,6 +63,9 @@ func (i Invoice) Validate() error {
 	}
 	if i.Buyer != nil {
 		validateBuyer(*i.Buyer, add)
+	}
+	if i.buyerNameRequired() && (i.Buyer == nil || strings.TrimSpace(i.Buyer.Name) == "") {
+		add("Buyer.Name is required for credit invoices and for cash invoices above 10000 JOD")
 	}
 	if i.Scope == ScopeDevelopmentZone && (i.Buyer == nil || (i.Buyer.TaxNumber == "" && i.Buyer.IDScheme != "TN")) {
 		add("development zone invoices require the buyer tax number")
@@ -196,4 +194,11 @@ func validateBuyer(b Party, add func(string, ...any)) {
 	if b.Phone != "" && (len(b.Phone) < 9 || len(b.Phone) > 14 || !isDigits(b.Phone)) {
 		add("Buyer.Phone must be 9 to 14 digits")
 	}
+}
+
+func (i Invoice) buyerNameRequired() bool {
+	if i.Payment == PaymentCredit {
+		return true
+	}
+	return i.currency() == "JOD" && i.Totals().Payable > Amount(10000*scale)
 }
