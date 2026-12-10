@@ -21,10 +21,13 @@ What it follows in the guide:
 - Totals (p.18, p.39, p.64-66): the document `AllowanceCharge` and `AllowanceTotalAmount` are always present; `TaxExclusiveAmount` is the sum of quantity times price, `TaxInclusiveAmount` and `PayableAmount` the sum of line rounding amounts.
 - Lines (p.20, p.41, p.67): `LineExtensionAmount` is quantity times price minus discount; `S`, `Z` and `O` tax categories with `Percent` (p.42); special sector lines carry the special tax subtotal (`OTH`) before the general one.
 - Returns (p.23-31, p.45-56, p.72-84): `BillingReference`, `PaymentMeans` with the reason, return line subtotals with `TaxableAmount`; general sector returns add `BaseQuantity` 1 to each line price (p.53).
-- Buyer (p.16-17, p.101): identification types `NIN`, `PN`, `TN`, postal code up to 5 digits, governorate codes, phone 9 to 14 digits, buyer name required for credit invoices and for cash invoices above 10000 JOD.
+- Buyer (p.16-17, p.101): identification types `NIN`, `PN`, `TN`, postal code up to 5 digits, governorate codes, phone 9 to 14 digits, buyer name required for credit invoices and for cash invoices above 10000 JOD or the equivalent in foreign currencies.
+- Currency (p.13): `Invoice.Currency` is restricted to the 17 listed codes (USD, EUR, SAR, AED, OMR, GBP, QAR, KWD, BHD, AUD, CAD, JPY, CHF, TRY, SYP, EGP, SEK) plus the default JOD; one currency for the whole invoice.
 - Response (p.97-100): `EINV_STATUS` of `SUBMITTED`, `ALREADY_SUBMITTED` or `NOT_SUBMITTED`, `EINV_RESULTS`, `EINV_QR`, `EINV_NUM`, `EINV_INV_UUID`.
 
 Where the guide is silent and a community choice was kept:
+
+- Foreign-currency cash invoices: the guide defines no exchange rate field and carries all amounts in the document currency (p.13, p.18), so the JOD equivalent cannot be computed. Set `Invoice.JODEquivalent` to the JOD value of the invoice and the 10000 JOD limit is applied to it; when it is not set, the buyer name is required for every foreign-currency cash invoice. `JODEquivalent` is never sent to ISTD.
 
 - A default buyer (`TN` 0, "Cash customer") is sent when none is given and the buyer is optional.
 - `Invoice.Validate` requires a numeric income source sequence and, when `Original.TypeName` is set, that it equals the credit note type name. The UUID is only required to be non-empty, since the guide's own sample UUID is not in canonical form.

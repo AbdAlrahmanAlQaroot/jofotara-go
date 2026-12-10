@@ -47,8 +47,11 @@ func (i Invoice) Validate() error {
 	if i.Kind != KindInvoice && i.Kind != KindCreditNote {
 		add("Kind must be invoice or credit note")
 	}
-	if i.Currency != "" && len(i.Currency) != 3 {
-		add("Currency must be a 3-letter code")
+	if i.Currency != "" && i.Currency != "JOD" && !currencyCodes[i.Currency] {
+		add("Currency must be one of the codes listed on guide p.13 or JOD")
+	}
+	if i.JODEquivalent < 0 {
+		add("JODEquivalent must not be negative")
 	}
 	if strings.TrimSpace(i.Seller.Name) == "" {
 		add("Seller.Name is required")
@@ -65,7 +68,7 @@ func (i Invoice) Validate() error {
 		validateBuyer(*i.Buyer, add)
 	}
 	if i.buyerNameRequired() && (i.Buyer == nil || strings.TrimSpace(i.Buyer.Name) == "") {
-		add("Buyer.Name is required for credit invoices and for cash invoices above 10000 JOD")
+		add("Buyer.Name is required for credit invoices and for cash invoices above 10000 JOD or the equivalent in foreign currencies")
 	}
 	if i.Scope == ScopeDevelopmentZone && (i.Buyer == nil || (i.Buyer.TaxNumber == "" && i.Buyer.IDScheme != "TN")) {
 		add("development zone invoices require the buyer tax number")
@@ -200,5 +203,18 @@ func (i Invoice) buyerNameRequired() bool {
 	if i.Payment == PaymentCredit {
 		return true
 	}
-	return i.currency() == "JOD" && i.Totals().Payable > Amount(10000*scale)
+	limit := Amount(10000 * scale)
+	if i.currency() == "JOD" {
+		return i.Totals().Payable > limit
+	}
+	if i.JODEquivalent > 0 {
+		return i.JODEquivalent > limit
+	}
+	return true
+}
+
+var currencyCodes = map[string]bool{
+	"USD": true, "EUR": true, "SAR": true, "AED": true, "OMR": true, "GBP": true,
+	"QAR": true, "KWD": true, "BHD": true, "AUD": true, "CAD": true, "JPY": true,
+	"CHF": true, "TRY": true, "SYP": true, "EGP": true, "SEK": true,
 }
